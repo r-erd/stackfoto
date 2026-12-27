@@ -26,6 +26,9 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Install exiftool (needed by HEIC metadata tests)
+        run: brew install exiftool
+
       - name: Frontend build
         run: |
           npm ci
