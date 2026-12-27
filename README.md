@@ -1,7 +1,5 @@
 # StackFoto
 
-*formerly FastFoto Lite*
-
 A fast, native macOS app for the **Epson FastFoto FF-680W** photo scanner — a replacement for
 Epson's own software, built for stack-feeding photos with live thumbnails as each page finishes.
 
