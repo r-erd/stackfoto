@@ -245,7 +245,7 @@ Reference corpus: the user's real Epson archive in `~/Pictures/FastFoto/` (22 ba
 cd <repo-root>
 npx tauri dev          # dev window (vite on :5173, cargo run debug)
 npx tauri build        # release: .app + .dmg in src-tauri/target/release/bundle/
-                       # (there is intentionally no "tauri" npm script — use npx)
+                       # (a "tauri" npm script exists for tauri-action/CI; locally npx works too)
 cargo test --lib       # processing + mocked USB protocol tests (no scanner access)
 cd src-tauri && cargo check
 ```
