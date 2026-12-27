@@ -1,0 +1,67 @@
+name: Release
+
+# Builds the macOS .app/.dmg bundles and attaches them to a GitHub Release.
+# Trigger: push a tag (v*) — or run manually from a tag ref:
+#   gh workflow run release.yml --ref v0.1.0
+# Builds are unsigned (no Apple developer identity): users need
+# right-click → Open or `xattr -dr com.apple.quarantine` on first launch.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest # Apple Silicon
+            target: aarch64-apple-darwin
+          - platform: macos-latest # Intel
+            target: x86_64-apple-darwin
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build and upload to release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: StackFoto ${{ github.ref_name }}
+          releaseBody: >
+            Unsigned build — on first launch, right-click the app and choose Open,
+            or run `xattr -dr com.apple.quarantine /Applications/StackFoto.app`.
+            Requires `brew install sane-backends libusb exiftool` and the
+            Epson FastFoto FF-680W (verified with this model only).
+          args: --target ${{ matrix.target }}
