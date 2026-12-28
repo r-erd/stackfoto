@@ -13,8 +13,9 @@ Epson's own software, built for stack-feeding photos with live thumbnails as eac
 ![Svelte](https://img.shields.io/badge/Svelte-5-ff3e00?logo=svelte&logoColor=white)
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 
-> Status: early development, personal project. Verified only with the **Epson FastFoto FF-680W**;
-> other SANE/epsonds scanners may work but are untested.
+> Status: **done** — built for and used in my own photo archive. Use it, open issues, or fork it
+> however you like. Verified only with the **Epson FastFoto FF-680W**; other SANE/epsonds
+> scanners may work but are untested.
 
 StackFoto is an independent project. It is not affiliated with, authorised, sponsored, or
 endorsed by Seiko Epson Corporation. Epson, FastFoto and FF-680W are trademarks or registered
