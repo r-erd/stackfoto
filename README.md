@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hero.png" alt="StackFoto — feature overview" width="100%">
+</p>
+
 # StackFoto
 
 A fast, native macOS app for the **Epson FastFoto FF-680W** photo scanner — a replacement for
@@ -16,6 +20,31 @@ StackFoto is an independent project. It is not affiliated with, authorised, spon
 endorsed by Seiko Epson Corporation. Epson, FastFoto and FF-680W are trademarks or registered
 trademarks of Seiko Epson Corporation or its affiliates, referenced here only to identify the
 compatible scanner. All other trademarks belong to their owners.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/app-dark.png" alt="StackFoto main window in dark mode" width="100%">
+      <br><sub>Main window — dark mode</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/app-light.png" alt="StackFoto main window in light mode" width="100%">
+      <br><sub>Main window — light mode</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/preview-dark.jpg" alt="Scanned photo preview in dark mode" width="100%">
+      <br><sub>Preview — scanned print, dark mode</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/preview-light.jpg" alt="Scanned photo preview in light mode" width="100%">
+      <br><sub>Preview — scanned print, light mode</sub>
+    </td>
+  </tr>
+</table>
 
 ## Why
 
