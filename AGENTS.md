@@ -307,8 +307,9 @@ cd src-tauri && cargo check
   Stage 2 luminance fallback + Stage 3 bundled int8 ONNX 4-way classifier via `ort`, rotating
   pixels once with EXIF `Orientation=1`; see Processing pipeline). The model file and Apache-2.0
   attribution live in `src-tauri/models/`. Manual rotate remains in the preview modal.
-- Advanced guarded color restoration and landmark-based red-eye correction are implemented,
-  both optional/off by default. Tune them further on real faded prints and true red-eye samples.
+- Advanced guarded color restoration (experimental) and landmark-based red-eye correction
+  (beta / untested) are implemented, both optional/off by default.
+  Tune them further on real faded prints and true red-eye samples.
 - USB read-only power settings, FIN cleanup, and scan preflight passed FF-680W hardware
   acceptance. Power Apply remains mock-tested only; do not write timers during routine testing.
 - Blank-back vs handwritten-back separation is tuned on one branding sample; re-tune when a

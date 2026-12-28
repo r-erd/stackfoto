@@ -67,7 +67,8 @@ the scanner for — in open code, running entirely on your Mac.
 - **Duplex by default**, with face-up and face-down feed modes. Back retention is selectable:
   Auto moves blank backs to `_backs/`, Always saves every back, and Never omits encoded backs
 - **Auto-enhance** with an anchored midtone curve (black/white stay fixed, hues preserved),
-  optional guarded **advanced color restoration**, and optional landmark-based **red-eye correction**
+  optional guarded **advanced color restoration** (experimental), and optional landmark-based
+  **red-eye correction** (beta / untested)
 - **Unprocessed-color copies kept** — the plain and `_a` files share crop/orientation and full
   metadata. Optional raw retention stores every original PNM in a hidden `.raw/` folder
 - USB scanner preflight/recovery plus explicit Read/Apply controls for the live sleep and AC
@@ -120,12 +121,11 @@ codec layer.
 Every finished page goes through a small pipeline (`src-tauri/src/process.rs`) before its
 thumbnail appears:
 
-- **Auto-crop** — the scan is downscaled to ~1000 px. Five of seven adjacent rows/columns
-  must contain image texture or edges, rejecting flat scanner bands and isolated strip
-  boundaries. If that abstains, a conservative RGB/edge fallback handles large, shaded scanner
-  borders. At least three sides need scanner margins; already-tight photos stay untouched.
-  A 33-photo real-batch regression covers eight formerly uncropped scans and verifies that
-  the other 25 photos remain unchanged.
+- **Auto-crop** — runs on a ~75-dpi analysis copy: the white ADF tail is cut off, the scanner
+  bed colour is measured from the side bands, and an RGB-distance mask plus a 3 mm morphological
+  opening yields the largest connected component as the photo box — gated by print-size and
+  aspect-ratio plausibility, and tried in all four feed rotations. Already-tight photos stay
+  untouched; uncertain cases become review warnings instead of a guess. Details below.
 - **De-skew** — a hardware feature of the FF-680W (`--adf-skew`), done inside the scanner.
 - **Auto-enhance** — an anchored gamma curve lifts midtones while keeping black and white
   fixed. One shared factor is applied to all three color channels of each pixel, preserving
@@ -134,10 +134,10 @@ thumbnail appears:
   almost white on average, has under 2% dark pixels, and under 1.5% strong edges, it counts as
   blank and is moved to `_backs/`. Always retains every encoded back. Never writes no encoded
   back. Backs are never cropped, rotated, enhanced, restored, or red-eye corrected.
-- **Advanced color restoration** (off) — clips 0.5% histogram tails, caps contrast gain, and
+- **Advanced color restoration** (off, experimental) — clips 0.5% histogram tails, caps contrast gain, and
   balances channels only when neutral pixels show cast evidence. Monochrome and dominant-color
   scenes retain their tone; saturation recovery is capped at 1.15×.
-- **Red-eye correction** (off, experimental) — uses macOS Vision face landmarks and changes
+- **Red-eye correction** (off, beta / untested) — uses macOS Vision face landmarks and changes
   only compact red pupil regions around confident eye detections, preserving highlights.
 - **Save unprocessed-color copy** — the cropped, original-color copy keeps the plain filename
   and the processed version is written with an `_a` suffix when any color stage actually changed
@@ -148,6 +148,71 @@ thumbnail appears:
   face-up duplex captures back then photo. Face-down simplex captures the photo, and duplex
   captures photo then back. Pair numbering, `_b` names, resume parity, and thumbnail badges
   follow the selected direction.
+
+### Auto-crop, technically
+
+Pure Rust (`src-tauri/src/crop.rs`) — a port of the Feedshot detector, without OpenCV or any
+model. All geometry is in millimetres, computed on a downscaled analysis copy of the scan
+(~75 dpi) and applied to the full-resolution image:
+
+1. **Skip already-tight photos.** If the scan dimensions match a common print size within 8 mm,
+   there is nothing to crop.
+2. **Cut the white ADF tail.** The feeder sometimes scans past the photo and leaves a long white
+   strip. Rows that are ≥98 % near-white (luma ≥ 250) are merged across gaps of ≤8.5 mm — so
+   dirt or a print edge cannot split the run — and the last run of ≥20 mm is removed from
+   consideration.
+3. **Measure the scanner bed.** Pixels from 3–8 mm bands at both image sides are filtered against
+   a blue-grey bed prior; the per-channel median of ≥200 matching samples becomes the background
+   colour.
+4. **Mask the photo.** Each pixel's RGB distance from the background colour is thresholded at 40,
+   then retried at 20 for photos with pale edges (e.g. sky meeting white). A 3 mm morphological
+   opening removes hairs, dust and specks.
+5. **Largest blob wins.** The largest 8-connected component of the cleaned mask is the photo's
+   bounding box. Detection also runs on the 90°/180°/270° rotations of the analysis image, so it
+   works no matter how the sheet was fed.
+6. **Plausibility gates.** The box must be ≥25 mm per side and either match a common print size
+   (within 5 mm — 15 inch and 10 metric formats, plus squares and panoramas) or a standard photo
+   aspect ratio (3:2, 4:3, 5:7, √2 A-series, 16:9, …). Ratio-only matches additionally require a
+   solid border band just outside the box and must not span ≥95 % of the frame. A full-frame
+   result counts as "no crop".
+
+Uncertain cases never fail silently: they surface as review warnings, and the lossless uncropped
+copy is kept in `.crop-review/` until you decide. Detection runs before auto-rotation, and
+rotation then analyses the cropped photo — so the white tail can never confuse face detection.
+Verified on a 33-photo regression batch: every full-window scan crops completely, and none of
+the 34 already-tight Epson photos across ten albums crops again.
+
+### Color restoration, technically
+
+Also pure Rust (`src-tauri/src/restore.rs`) — **experimental**, off by default, and deliberately
+conservative: it removes genuine colour casts from faded prints without ever making colours
+vivid. It runs after auto-enhance, on the enhanced image, and never on back sides:
+
+1. **Photo area only.** Near-black or near-white frame rows/columns (≥95 % of a line) are
+   excluded from every measurement and from the correction itself.
+2. **Tail-clipped statistics.** Per channel, the 0.5th–99.5th percentile range and the median are
+   computed, so a single dust speck or bright highlight cannot dominate the stretch.
+3. **Monochrome protection.** The interior is sampled (up to ~250 k pixels) in CIE Lab. If the
+   scene is effectively single-tone — mean chroma below 3, or colours clustered tightly around
+   one hue — only a luminance stretch is applied, so sepia prints and sky-dominated scenes keep
+   their tone.
+4. **Cast evidence.** A hypothetical channel balance is applied to the sample; pixels that turn
+   neutral under it are checked for residual a*/b* chroma. If fewer than 2 % of the sample
+   qualifies, or the residual cast is weak, the colours are left alone.
+5. **Bounded correction.**
+   - *Weak or no evidence:* one hue-preserving luminance move — the same gain/offset delta on
+     every channel — with the gain capped at 2× relative to the median, so faded prints lift
+     without blowing out.
+   - *Strong evidence:* per-channel affine curves pull each channel's clipped range toward a
+     common reference, with black-point shifts and per-channel gains capped so no single channel
+     is over-stretched.
+6. **Gentle saturation recovery.** If the result's mean chroma falls below 10 (Lab), a*/b* is
+   boosted by at most 1.15×.
+7. **No-op guard.** If the output is byte-identical to the input, no `_a` copy is written and no
+   XMP flag is set — only real pixel changes are exported.
+
+Status: experimental — not yet tuned against a broad sample of genuinely faded prints. Issues
+and sample scans are welcome.
 
 ### Metadata
 
