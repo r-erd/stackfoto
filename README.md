@@ -76,8 +76,8 @@ the scanner for — in open code, running entirely on your Mac.
 - Photo and **scan-run folder views**; open any run to browse its pages with cached thumbnails
 - **Automatic uprightness** — photos are straightened without manual work: a fixed feed
   convention, macOS Vision face-roll voting and a luminance check decide most pages; a bundled
-  int8 ONNX classifier handles the rest, but only when both earlier stages abstain and
-  confidence is ≥ 90 % (audited upright on a 300-scan archive sample)
+  int8 ONNX classifier (Apple Silicon builds) handles the rest, but only when both earlier
+  stages abstain and confidence is ≥ 90 % (audited upright on a 300-scan archive sample)
 - Responsive in-app preview with Original/Enhanced switching when both copies exist, arrow-key
   navigation, reveal in Finder, and asynchronous left/right rotation with visible progress.
   Manual rotation keeps original and enhanced copies aligned
@@ -100,10 +100,10 @@ npx tauri build
 ```
 
 Produces `StackFoto.app` and a `.dmg` under `src-tauri/target/release/bundle/`. The first build
-needs network access (it downloads and statically links ONNX Runtime for the rotation
-classifier) and a C compiler for the bundled USB shim — both standard with the Xcode Command
-Line Tools. The builds are currently unsigned, so macOS will ask for confirmation on first open
-(right-click → Open, or `xattr -dr com.apple.quarantine <app>`).
+needs network access (Apple Silicon builds download and statically link ONNX Runtime for the
+rotation classifier) and a C compiler for the bundled USB shim — both standard with the Xcode
+Command Line Tools. The builds are currently unsigned, so macOS will ask for confirmation on
+first open (right-click → Open, or `xattr -dr com.apple.quarantine <app>`).
 
 ## Develop
 
@@ -144,7 +144,9 @@ thumbnail appears:
   fixed feed convention, Stage 1 votes with macOS Vision face landmarks, Stage 2 compares
   top-vs-bottom luminance, and Stage 3 (bundled int8 ONNX 4-way classifier via `ort`,
   telemetry disabled) runs only when Stages 1–2 abstain and the top probability is ≥ 0.90.
-  Model and Apache-2.0 attribution live in `src-tauri/models/`.
+  Model and Apache-2.0 attribution live in `src-tauri/models/`. Stage 3 is compiled on Apple
+  Silicon only — `ort` has no Intel-Mac ONNX Runtime binaries, so Intel builds decide with
+  Stages 0–2 plus manual rotation.
 - **Auto-enhance** — an anchored gamma curve lifts midtones while keeping black and white
   fixed. One shared factor is applied to all three color channels of each pixel, preserving
   hues. Flat/no-op images do not get a duplicate `_a` or a false enhancement XMP flag.

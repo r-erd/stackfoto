@@ -23,6 +23,11 @@ libc = "0.2"
 kamadak-exif = "0.6"
 filetime = "0.2"
 rusb = "0.9"
+
+# Stage 3 rotation classifier. ort-sys ships no prebuilt ONNX Runtime binaries
+# for x86_64-apple-darwin, so Intel builds skip the dependency entirely and
+# decide with Stages 0-2 plus manual rotation (see src/rotate.rs).
+[target.'cfg(target_arch = "aarch64")'.dependencies]
 ort = "2.0.0-rc.15"
 
 [target.'cfg(target_os = "macos")'.dependencies]

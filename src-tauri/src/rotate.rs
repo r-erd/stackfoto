@@ -145,6 +145,10 @@ pub fn detect_rotation_cw(img: &DynamicImage) -> u32 {
 /// image was rotated clockwise by that many degrees. This module converts those
 /// classes to probabilities indexed by the **CW correction** to apply:
 /// `[0, 90, 180, 270]` (so model class 90 -> correction 270, class 270 -> 90).
+///
+/// Compiled on aarch64 only: ort-sys ships no prebuilt ONNX Runtime binaries
+/// for x86_64-apple-darwin, so Intel builds use the abstaining stub below.
+#[cfg(target_arch = "aarch64")]
 mod classifier {
     use super::DynamicImage;
     use image::{imageops::FilterType, Rgb, RgbImage};
@@ -223,6 +227,17 @@ mod classifier {
         let outputs = model.session.run(ort::inputs![tensor]).ok()?;
         let (_, probs) = outputs[0].try_extract_tensor::<f32>().ok()?;
         correction_probs(probs)
+    }
+}
+
+/// Stage 3 on non-aarch64 targets: the classifier abstains (Stages 0-2 and
+/// manual rotation decide). Keeps `ort` and the 22 MB model out of Intel builds.
+#[cfg(not(target_arch = "aarch64"))]
+mod classifier {
+    use super::DynamicImage;
+
+    pub fn classify_probs(_img: &DynamicImage) -> Option<[f32; 4]> {
+        None
     }
 }
 
@@ -406,6 +421,7 @@ mod tests {
         assert_eq!(decide(&cands), 180);
     }
 
+    #[cfg(target_arch = "aarch64")]
     #[test]
     fn bundled_classifier_loads_and_returns_probabilities() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(320, 240, |x, y| {
@@ -420,6 +436,7 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[cfg(target_arch = "aarch64")]
     #[test]
     #[ignore] // FFL_STAGE3_BENCH_LIST lines of "path<TAB>expected_cw_deg"
     fn bench_stage3_archive() {

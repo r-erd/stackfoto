@@ -102,7 +102,7 @@ This is an engineering assessment, not legal advice.
   | rusb, objc2, objc2-foundation | MIT |
   | objc2-vision | Zlib OR Apache-2.0 OR MIT |
   | kamadak-exif | BSD-2-Clause |
-  | ort, ort-sys (Stage 3) | MIT OR Apache-2.0 |
+  | ort, ort-sys (Stage 3; aarch64-target dependency — Intel builds skip ONNX Runtime) | MIT OR Apache-2.0 |
   | ONNX Runtime 1.31 (downloaded/static-linked by ort-sys) | MIT |
   | `tinylens/image-orientation-small` int8 ONNX (Stage 3) | Apache-2.0 |
 

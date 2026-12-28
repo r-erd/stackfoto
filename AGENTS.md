@@ -182,7 +182,9 @@ Every completed page passes `process_page` before its thumbnail is emitted:
       best of `{0, 180}` vs best of `{90, 270}` with a small landscape prior (`+0.05`) and a
       clear margin (`0.15`); otherwise falls through.
     - *Stage 3 ONNX classifier:* only runs when Stages 1–2 abstain (a confident upright `0°`
-      decision does not fall through). Bundled int8 `tinylens/image-orientation-small`
+      decision does not fall through). Compiled on aarch64 only — ort-sys ships no
+      x86_64-apple-darwin ONNX Runtime prebuilds, so Intel builds abstain at Stage 3.
+      Bundled int8 `tinylens/image-orientation-small`
       (Apache-2.0, `src-tauri/models/`, attribution in its README) via `ort`; input is the
       letterboxed 224×224 RGB image in `[0,1]` (gray-128 pad, Catmull-Rom resize), normalized
       internally by the model. Model probabilities are for CW-rotated classes `[0,90,180,270]`
@@ -306,7 +308,10 @@ cd src-tauri && cargo check
 - **Auto-rotation** — implemented (Stage 0 fixed feed modes + Stage 1 Vision face-roll voting +
   Stage 2 luminance fallback + Stage 3 bundled int8 ONNX 4-way classifier via `ort`, rotating
   pixels once with EXIF `Orientation=1`; see Processing pipeline). The model file and Apache-2.0
-  attribution live in `src-tauri/models/`. Manual rotate remains in the preview modal.
+  attribution live in `src-tauri/models/`. Stage 3 is target-gated to aarch64 (Cargo target
+  dependency + `cfg` in `rotate.rs`): ort-sys ships no x86_64-apple-darwin ONNX Runtime, so
+  Intel builds abstain at Stage 3 and decide with Stages 0–2 + manual rotate. Manual rotate
+  remains in the preview modal.
 - Advanced guarded color restoration (experimental) and landmark-based red-eye correction
   (beta / untested) are implemented, both optional/off by default.
   Tune them further on real faded prints and true red-eye samples.
