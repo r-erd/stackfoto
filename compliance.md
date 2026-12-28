@@ -106,12 +106,15 @@ This is an engineering assessment, not legal advice.
   | ONNX Runtime 1.31 (downloaded/static-linked by ort-sys) | MIT |
   | `tinylens/image-orientation-small` int8 ONNX (Stage 3) | Apache-2.0 |
 
-  GPL-3.0 is compatible with all of these; notices must be retained (a `THIRD-PARTY-LICENSES`
-  file or `cargo about` output covers it). Apache-2.0 (including the bundled Stage 3 model) is
-  compatible with GPL-3.0-or-later; the model's license text and attribution/revision are kept
-  beside it in `src-tauri/models/`. The model is compiled into the app, inference runs locally,
-  and ORT telemetry is explicitly disabled (the ONNX Runtime static library is fetched at Cargo
-  build time, not at app runtime).
+  GPL-3.0 is compatible with all of these. Third-party notices are retained in
+  `THIRD-PARTY-LICENSES.md` (Rust crates via `cargo about` using `src-tauri/about.toml`, runtime
+  frontend packages, bundled model and ONNX Runtime; regenerate with
+  `python3 scripts/generate-third-party-licenses.py`) and bundled into
+  `StackFoto.app/Contents/Resources/` together with the project `LICENSE`. Apache-2.0 (including
+  the bundled Stage 3 model) is compatible with GPL-3.0-or-later; the model's license text and
+  attribution/revision are also kept beside it in `src-tauri/models/`. The model is compiled
+  into the app, inference runs locally, and ORT telemetry is explicitly disabled (the ONNX
+  Runtime static library is fetched at Cargo build time, not at app runtime).
 - **External tools are separate processes, not linked** — no copyleft contamination:
   `scanimage` (SANE, GPL-2.0), `exiftool` (GPL/Artistic), `sips` (Apple system tool). The app
   shells out to them; users install them via Homebrew. README documents this.

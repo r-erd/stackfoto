@@ -28,7 +28,9 @@
     "targets": "all",
     "macOS": {
       "files": {
-        "Resources/libff680w_usb_gap.dylib": "target/usb-gap/libff680w_usb_gap.dylib"
+        "Resources/libff680w_usb_gap.dylib": "target/usb-gap/libff680w_usb_gap.dylib",
+        "Resources/LICENSE": "../LICENSE",
+        "Resources/THIRD-PARTY-LICENSES.md": "../THIRD-PARTY-LICENSES.md"
       }
     },
     "icon": [
