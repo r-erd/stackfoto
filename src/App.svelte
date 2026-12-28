@@ -152,7 +152,8 @@
       scanning = !!s.running;
       if (scanning) setStatus('Scan in progress…', false);
       else if (!s.scanimage) setStatus('scanimage not found — run: brew install sane-backends', true);
-      else if (!s.device) setStatus('FF-680W not found — connect it and quit Epson software, or press Scan to retry', true);
+      else if (!s.device && s.error) setStatus(s.error, true);
+      else if (!s.device) setStatus('FF-680W not found — connect it and switch it on, or press Scan to retry', true);
       else setStatus(`Scanner ready: ${s.device}`, false);
     } catch (err) {
       setStatus(String(err), true);

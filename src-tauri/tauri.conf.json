@@ -26,6 +26,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "macOS": {
+      "files": {
+        "Resources/libff680w_usb_gap.dylib": "target/usb-gap/libff680w_usb_gap.dylib"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

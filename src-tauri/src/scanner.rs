@@ -2,7 +2,14 @@ use rusb::{DeviceHandle, GlobalContext, TransferType};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+static USB_IO_LOCK: Mutex<()> = Mutex::new(());
+
+fn usb_io_guard() -> std::sync::MutexGuard<'static, ()> {
+    USB_IO_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 const VENDOR_ID: u16 = 0x04b8;
 const PRODUCT_ID: u16 = 0x016b;
@@ -14,9 +21,9 @@ pub struct UsbScanner {
     pub bus: u8,
     pub address: u8,
     pub port: String,
-    interface: u8,
-    endpoint_out: u8,
-    endpoint_in: u8,
+    pub(crate) interface: u8,
+    pub(crate) endpoint_out: u8,
+    pub(crate) endpoint_in: u8,
 }
 
 fn select_maintenance_interface(candidates: &[(u8, u8, u8)]) -> Option<(u8, u8, u8)> {
@@ -81,6 +88,21 @@ fn one_scanner() -> Result<UsbScanner, String> {
         1 => Ok(scanners.into_iter().next().unwrap()),
         _ => Err("More than one FF-680W is connected. Connect only the intended scanner.".into()),
     }
+}
+
+pub fn usb_device_name(scanner: &UsbScanner) -> String {
+    format!("epsonds:libusb:{:03}:{:03}", scanner.bus, scanner.address)
+}
+
+pub fn first_usb_device_name() -> Result<Option<String>, String> {
+    Ok(discover()?.first().map(usb_device_name))
+}
+
+pub fn parse_usb_bus_address(device_name: &str) -> Option<(u8, u8)> {
+    let rest = device_name.strip_prefix("epsonds:libusb:")?;
+    let mut parts = rest.split(':');
+    let (Some(bus), Some(address), None) = (parts.next(), parts.next(), parts.next()) else { return None };
+    Some((bus.parse().ok()?, address.parse().ok()?))
 }
 
 trait Transport {
@@ -628,6 +650,7 @@ pub fn apply_power(root: &Path, changes: PowerChanges) -> Result<PowerSnapshot, 
 }
 
 fn run_power(root: &Path, changes: Option<PowerChanges>) -> Result<PowerSnapshot, String> {
+    let _guard = usb_io_guard();
     require_ready(root)?;
     let scanner = one_scanner()?;
     let mut transport = UsbTransport::open(&scanner)?;
@@ -776,11 +799,45 @@ fn ensure_ready_with_timeouts<T: Transport>(
     Ok(if freed { "Scanner communication recovered".into() } else { "Scanner session closed cleanly".into() })
 }
 
+fn wake_up_with_timeouts<T: Transport>(
+    transport: &mut T,
+    hello_wait: Duration,
+    fin_wait: Duration,
+) -> Result<(), String> {
+    let mut talk = CheckConversation { transport };
+    talk.drain()?;
+    talk.send(b"\x1cX")?;
+    let reply = talk.reply(hello_wait)?;
+    match reply {
+        Some(r) if r.starts_with(b"\x06") => {
+            talk.finish(fin_wait);
+            Ok(())
+        }
+        Some(_) => {
+            talk.drain()?;
+            talk.finish(fin_wait);
+            Err("The scanner gave an unexpected reply to the wake-up check. Try Check again, or quit other scanning apps.".into())
+        }
+        None => Err("The scanner did not answer the wake-up check yet (it may still be waking up or busy). It will be checked again automatically.".into()),
+    }
+}
+
+pub fn wake(root: &Path, device_name: &str) -> Result<(), String> {
+    let Some((bus, address)) = parse_usb_bus_address(device_name) else { return Ok(()) };
+    let _guard = usb_io_guard();
+    require_ready(root)?;
+    let scanner = discover()?.into_iter().find(|s| s.bus == bus && s.address == address)
+        .ok_or("The USB scanner disappeared. Check its connection and try again.")?;
+    if own_unclean_session(root, &scanner) {
+        return Err("The last scan ended uncleanly. Press Scan to run the scanner's recovery check.".into());
+    }
+    let mut transport = UsbTransport::open(&scanner)?;
+    wake_up_with_timeouts(&mut transport, Duration::from_secs(15), Duration::from_secs(2))
+}
+
 pub fn preflight(root: &Path, device_name: &str) -> Result<Option<String>, String> {
-    let Some(rest) = device_name.strip_prefix("epsonds:libusb:") else { return Ok(None) };
-    let mut parts = rest.split(':');
-    let (Some(bus), Some(address), None) = (parts.next(), parts.next(), parts.next()) else { return Ok(None) };
-    let (Ok(bus), Ok(address)) = (bus.parse::<u8>(), address.parse::<u8>()) else { return Ok(None) };
+    let Some((bus, address)) = parse_usb_bus_address(device_name) else { return Ok(None) };
+    let _guard = usb_io_guard();
     require_ready(root)?;
     let scanner = discover()?.into_iter().find(|s| s.bus == bus && s.address == address)
         .ok_or("The USB scanner disappeared. Check its connection and try again.")?;
@@ -960,6 +1017,46 @@ mod tests {
         let answer = ensure_ready_with_timeouts(&mut fake, true, Duration::ZERO, Duration::ZERO).unwrap();
         assert!(answer.contains("recovered"));
         assert!(fake.writes.iter().any(|w| w.len() == 64));
+    }
+
+    #[test]
+    fn usb_device_name_and_bus_address_round_trip() {
+        let scanner = UsbScanner { bus: 1, address: 2, port: "1.2".into(), interface: 0, endpoint_out: 1, endpoint_in: 0x82 };
+        assert_eq!(usb_device_name(&scanner), "epsonds:libusb:001:002");
+        assert_eq!(parse_usb_bus_address(&usb_device_name(&scanner)), Some((1, 2)));
+        assert_eq!(parse_usb_bus_address("epsonds:libusb:12:123"), Some((12, 123)));
+        assert_eq!(parse_usb_bus_address("net:192.168.1.20"), None);
+        assert_eq!(parse_usb_bus_address("epsonds:libusb:1:2:3"), None);
+        assert_eq!(parse_usb_bus_address("epsonds:libusb:999:1"), None);
+    }
+
+    #[test]
+    fn wake_ack_closes_session_with_fin_and_never_sends_filler() {
+        let mut fake = Fake::default();
+        fake.reads.extend([
+            Vec::new(), vec![6], Vec::new(), b"FIN x0000000".to_vec(), Vec::new(),
+        ]);
+        wake_up_with_timeouts(&mut fake, Duration::from_millis(50), Duration::from_millis(50)).unwrap();
+        assert_eq!(fake.writes, vec![b"\x1cX".to_vec(), b"FIN x0000000".to_vec()]);
+    }
+
+    #[test]
+    fn wake_silence_never_sends_filler_or_fin() {
+        let mut fake = Fake::default();
+        let error = wake_up_with_timeouts(&mut fake, Duration::ZERO, Duration::ZERO).unwrap_err();
+        assert!(error.contains("did not answer"));
+        assert_eq!(fake.writes, vec![b"\x1cX".to_vec()]);
+    }
+
+    #[test]
+    fn wake_unexpected_reply_finishes_cleanly_without_filler() {
+        let mut fake = Fake::default();
+        fake.reads.extend([
+            Vec::new(), vec![b'N'], Vec::new(), b"FIN x0000000".to_vec(), Vec::new(),
+        ]);
+        let error = wake_up_with_timeouts(&mut fake, Duration::from_millis(50), Duration::from_millis(50)).unwrap_err();
+        assert!(error.contains("unexpected reply"));
+        assert_eq!(fake.writes, vec![b"\x1cX".to_vec(), b"FIN x0000000".to_vec()]);
     }
 
     #[test]

@@ -188,16 +188,48 @@ pub struct ScannerStatus {
     pub scanimage: bool,
     pub device: Option<String>,
     pub running: bool,
+    pub error: Option<String>,
+}
+
+fn resolve_status_device(
+    root: &Path,
+    can_scan: bool,
+    discover: impl Fn() -> Result<Vec<scanner::UsbScanner>, String>,
+    wake: impl Fn(&Path, &str) -> Result<(), String>,
+) -> (Option<String>, Option<String>) {
+    let scanners = match discover() {
+        Ok(scanners) => scanners,
+        Err(e) => return (None, Some(format!("USB discovery failed: {e}"))),
+    };
+    if scanners.is_empty() {
+        return (None, None);
+    }
+    if scanners.len() > 1 {
+        return (None, Some("More than one FF-680W is connected. Connect only the intended scanner.".into()));
+    }
+    let name = scanner::usb_device_name(&scanners[0]);
+    if !can_scan {
+        return (Some(name), None);
+    }
+    match wake(root, &name) {
+        Ok(()) => (Some(name), None),
+        Err(e) => (None, Some(e)),
+    }
 }
 
 #[tauri::command(async)]
-fn scanner_status(state: State<ScanState>) -> ScannerStatus {
+fn scanner_status(app: AppHandle, state: State<ScanState>) -> ScannerStatus {
     let scanimage = which_scanimage();
     let running = *state.running.lock().unwrap();
-    let device = if running {
-        state.device_cache.lock().unwrap().clone()
+    let (device, error) = if running {
+        (state.device_cache.lock().unwrap().clone(), None)
     } else {
-        scanimage.as_ref().and_then(|s| device_name(s).ok())
+        resolve_status_device(
+            &scanner_state_dir(&app),
+            scanimage.is_some(),
+            scanner::discover,
+            scanner::wake,
+        )
     };
     if !running {
         *state.device_cache.lock().unwrap() = device.clone();
@@ -206,6 +238,7 @@ fn scanner_status(state: State<ScanState>) -> ScannerStatus {
         scanimage: scanimage.is_some(),
         device,
         running,
+        error,
     }
 }
 
@@ -219,28 +252,46 @@ fn which_scanimage() -> Option<PathBuf> {
     None
 }
 
-fn device_name(scanimage: &Path) -> Result<String, String> {
-    let out = Command::new(scanimage)
-        .arg("-L")
-        .output()
-        .map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let names: Vec<&str> = text
-        .lines()
-        .filter_map(|line| line.strip_prefix("device `"))
-        .filter_map(|rest| rest.split('\'').next())
-        .collect();
-    // Prefer the FF-680W over any other SANE device on the system
-    for want in ["FF-680", "epsonds"] {
-        if let Some(name) = names.iter().find(|n| n.contains(want)) {
-            return Ok(name.to_string());
+#[cfg(target_os = "macos")]
+fn usb_gap_dylib_path() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(contents) = dir.parent() {
+                candidates.push(contents.join("Resources/libff680w_usb_gap.dylib"));
+            }
+            candidates.push(dir.join("libff680w_usb_gap.dylib"));
         }
     }
-    names
-        .first()
-        .map(|s| s.to_string())
-        .ok_or_else(|| "No scanner found. Is the FF-680W connected and not in use by another app?".into())
+    if let Some(built) = option_env!("STACKFOTO_USB_GAP_DYLIB") {
+        candidates.push(PathBuf::from(built));
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
+
+#[cfg(target_os = "macos")]
+fn gap_insert_libraries(existing: Option<std::ffi::OsString>, dylib: &Path) -> std::ffi::OsString {
+    let mut joined = std::ffi::OsString::new();
+    if let Some(existing) = existing.filter(|s| !s.is_empty()) {
+        joined.push(existing);
+        joined.push(":");
+    }
+    joined.push(dylib.as_os_str());
+    joined
+}
+
+#[cfg(target_os = "macos")]
+fn apply_scanimage_gap_shim(cmd: &mut Command) {
+    if let Some(dylib) = usb_gap_dylib_path() {
+        cmd.env(
+            "DYLD_INSERT_LIBRARIES",
+            gap_insert_libraries(std::env::var_os("DYLD_INSERT_LIBRARIES"), &dylib),
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_scanimage_gap_shim(_cmd: &mut Command) {}
 
 #[derive(Serialize, Clone)]
 struct PagePayload {
@@ -592,15 +643,15 @@ fn spawn_batch(
     }
 
     let scanimage = which_scanimage().ok_or("scanimage not found (brew install sane-backends)")?;
-    // Reuse cached device name so Scan doesn't shell out `scanimage -L` (which probes
-    // all ~85 backends and opens/closes USB right before the batch) on every press.
-    let device = match state.device_cache.lock().unwrap().clone() {
-        Some(d) => d,
-        None => {
-            let d = device_name(&scanimage)?;
+    // libusb descriptor discovery is instant and sends no scanner commands, unlike
+    // `scanimage -L` whose 0.9 s lock timeout fails on a waking FF-680W.
+    let cached = state.device_cache.lock().unwrap().clone();
+    let device = match scanner::first_usb_device_name()? {
+        Some(d) => {
             *state.device_cache.lock().unwrap() = Some(d.clone());
             d
         }
+        None => cached.ok_or("No FF-680W found on USB. Connect it and switch it on.")?,
     };
 
     let scanner_root = scanner_state_dir(app);
@@ -612,6 +663,7 @@ fn spawn_batch(
     let pattern = session.join(format!("{}_%04d.pnm", prefix));
 
     let mut cmd = Command::new(&scanimage);
+    apply_scanimage_gap_shim(&mut cmd);
     cmd.arg("-d").arg(&device)
         .arg(format!("--batch={}", pattern.to_string_lossy()))
         .arg(format!("--batch-start={start_page}")) // >1 when resuming after a jam
@@ -831,13 +883,8 @@ fn spawn_batch(
                 e.contains("i/o error") || e.contains("device disappeared") || e.contains("operation was cancelled")
             });
             if io_interrupted {
-                if let Some(rest) = device_for_recovery.strip_prefix("epsonds:libusb:") {
-                    let parts: Vec<_> = rest.split(':').collect();
-                    if let [bus, address] = parts.as_slice() {
-                        if let (Ok(bus), Ok(address)) = (bus.parse(), address.parse()) {
-                            scanner::mark_scan_unclean(&scanner_root, bus, address);
-                        }
-                    }
+                if let Some((bus, address)) = scanner::parse_usb_bus_address(&device_for_recovery) {
+                    scanner::mark_scan_unclean(&scanner_root, bus, address);
                 }
             }
             if can_resume {
@@ -1106,6 +1153,71 @@ mod tests {
         assert!(should_reset_device_cache(0, Some("open of device epsonds:libusb:000:001 failed")));
         assert!(should_reset_device_cache(0, Some("No scanner found")));
         assert!(should_reset_device_cache(0, Some("device disappeared")));
+    }
+
+    fn test_usb_scanner(bus: u8, address: u8) -> scanner::UsbScanner {
+        scanner::UsbScanner {
+            bus,
+            address,
+            port: "1".into(),
+            interface: 0,
+            endpoint_out: 1,
+            endpoint_in: 0x82,
+        }
+    }
+
+    #[test]
+    fn status_discovery_uses_libusb_and_wakes_usb_scanner() {
+        let root = Path::new("/tmp/stackfoto-test-state");
+        let (device, error) = resolve_status_device(
+            root,
+            true,
+            || Ok(vec![test_usb_scanner(1, 4)]),
+            |r, name| {
+                assert_eq!(r, root);
+                assert_eq!(name, "epsonds:libusb:001:004");
+                Ok(())
+            },
+        );
+        assert_eq!(device.as_deref(), Some("epsonds:libusb:001:004"));
+        assert!(error.is_none());
+
+        let (none_device, none_error) = resolve_status_device(
+            root,
+            true,
+            || Ok(Vec::new()),
+            |_, _| panic!("must not wake an absent scanner"),
+        );
+        assert!(none_device.is_none());
+        assert!(none_error.is_none());
+
+        let (busy_device, busy_error) = resolve_status_device(
+            root,
+            true,
+            || Ok(vec![test_usb_scanner(1, 4)]),
+            |_, _| Err("still waking".into()),
+        );
+        assert!(busy_device.is_none());
+        assert_eq!(busy_error.as_deref(), Some("still waking"));
+
+        let (multi_device, multi_error) = resolve_status_device(
+            root,
+            true,
+            || Ok(vec![test_usb_scanner(1, 4), test_usb_scanner(1, 5)]),
+            |_, _| panic!("must not wake when multiple scanners are connected"),
+        );
+        assert!(multi_device.is_none());
+        assert!(multi_error.unwrap().contains("More than one"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn usb_gap_shim_is_built_and_formatted_for_dyld_insert() {
+        let path = usb_gap_dylib_path().expect("usb-gap dylib built by build.rs");
+        let value = gap_insert_libraries(Some(std::ffi::OsString::from("/tmp/other.dylib")), &path);
+        assert_eq!(value, std::ffi::OsString::from(format!("/tmp/other.dylib:{}", path.display())));
+        let bare = gap_insert_libraries(None, &path);
+        assert_eq!(bare, path.into_os_string());
     }
 
     #[test]

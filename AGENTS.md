@@ -9,12 +9,25 @@ Scanner hardware interaction requires care — see Safety below before any devic
 ## Architecture
 
 - Backend (`src-tauri/src/lib.rs`) shells out to **`scanimage`** (SANE epsonds backend,
-  Homebrew at `/opt/homebrew/bin/scanimage`). Device name: `epsonds:libusb:000:001`
-  (FF-680W, USB 0x04b8/0x016b). `device_name()` prefers a device containing "FF-680",
-  then "epsonds", then falls back to the first listed. Cached in `ScanState.device_cache`
-  (refreshed by `scanner_status`; cleared on 0-page open errors) so `start_scan` does NOT
-  shell out `scanimage -L` before every batch (`scanimage -L` loads ~85 SANE backends from
-  dll.conf and opens/closes USB; epsonds INFO/FIN retry sleeps are 2 s/5 s on BUSY).
+  Homebrew at `/opt/homebrew/bin/scanimage`). Device name: `epsonds:libusb:BBB:DDD`
+  (FF-680W, USB 0x04b8/0x016b). Discovery uses `rusb` descriptors (`scanner::discover()`)
+  ONLY — StackFoto never runs `scanimage -L` (its 0.9 s SANE `eds_lock` timeout fails on a
+  sleeping FF-680W and repeated `-L` polls leave sessions unclosed). `scanner_status`
+  runs `scanner::wake` (`\x1cX` HELLO with 15 s budget and 3 ms IN→OUT gap, then `FIN`;
+  never filler; skipped when recovery state or a fresh `scanner-unclean.json` is pending)
+  and reports `device: None` plus `error` until wake succeeds, so the UI's 8 s poll retries
+  wake automatically. Cached device name in `ScanState.device_cache` is only a fallback;
+  `spawn_batch` prefers fresh USB discovery and always runs `scanner::preflight` before
+  spawning `scanimage`.
+- **SANE USB gap shim (macOS):** FF-680W firmware NAKs bulk OUT sent immediately after a
+  bulk IN reply ("Error during device I/O", same quirk as Feedshot's LD_PRELOAD shim).
+  `build.rs` compiles `src-tauri/src/usb_gap.c` into `target/usb-gap/libff680w_usb_gap.dylib`
+  (and sets `STACKFOTO_USB_GAP_DYLIB` for dev/test builds); `bundle.macOS.files` places it
+  in `StackFoto.app/Contents/Resources/`. `spawn_batch` passes it to `scanimage` via
+  `DYLD_INSERT_LIBRARIES` (appended to any existing value). It uses `__DATA,__interpose`
+  on `libusb_bulk_transfer`/`libusb_close`, applies a default 2 ms IN→OUT gap only to
+  VID/PID `04b8:016b` (`FF680W_USB_GAP_US` overrides, 0 disables), and is verified against
+  stub libusb dylibs (never link/run untested shims directly against hardware tests).
 - Scan command shape (all values validated against the real device via `scanimage --help -d`):
   ```
   scanimage -d DEV --batch=<session>/<prefix>_%04d.pnm --batch-start=N --batch-print \
@@ -82,7 +95,9 @@ Scanner hardware interaction requires care — see Safety below before any devic
   the original physical port. macOS can retain bus/address and IOKit session across the soft power
   cycle, so do not require reenumeration. No automatic write retry. Protocol tests use fake
   transports; attended hardware acceptance passed for read-only power CAPA/RESA/FIN and scan
-  preflight. PARA Apply has not been hardware-tested.
+  preflight. PARA Apply has not been hardware-tested. A process-wide `USB_IO_LOCK` in
+  `scanner.rs` serializes `wake`, `preflight` and power runs so overlapping status wakes
+  never claim interface 0 concurrently with a scan or power operation.
 - **Speed:** solved via PNM intermediates + worker pool (see above). Measured before the
   fix: ~15 s/photo at 600 dpi PNG duplex (feeder stalled on scanimage's zlib). After: the
   feeder runs at hardware speed; pipeline latency only trails on thumbnails.
@@ -95,7 +110,8 @@ Scanner hardware interaction requires care — see Safety below before any devic
   persisted as `stackfoto-live-panel` in localStorage; ignores back sides and refreshes after
   rotate/crop), preview modal (large view, original/enhanced toggle, rotate, reveal in Finder,
   crop review, arrow keys). Inline feather-style SVG icons only.
-  Scanner presence is auto-polled every 8 s while no device is found + manual "Check again".
+  Scanner presence is auto-polled every 8 s while not ready (each poll runs the non-filler USB
+  wake via `scanner_status`) + manual "Check again".
   `scanner_status.running` restores Scan/Stop state on mount. Scan remains clickable without
   detection so the backend can retry/report busy errors; it is disabled only while checking.
   Scan-size presets map to `scan_length_mm`: safe 250 (default), 4×6 160, 5×7 190, full 394,
