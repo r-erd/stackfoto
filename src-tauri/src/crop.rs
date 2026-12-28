@@ -558,6 +558,7 @@ fn is_common_print_size_with_tolerance(width_mm: f64, height_mm: f64, tolerance_
         })
 }
 
+#[cfg(test)]
 fn is_plausible_photo_size(width_mm: f64, height_mm: f64) -> bool {
     is_common_print_size_with_tolerance(width_mm, height_mm, 5.0)
         || is_standard_photo_ratio(width_mm, height_mm)
