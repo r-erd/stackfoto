@@ -22,6 +22,13 @@ endorsed by Seiko Epson Corporation. Epson, FastFoto and FF-680W are trademarks 
 trademarks of Seiko Epson Corporation or its affiliates, referenced here only to identify the
 compatible scanner. All other trademarks belong to their owners.
 
+## Related projects
+
+- **[time_fixer](https://github.com/r-erd/time-fixer)** — companion CLI for already scanned
+  FastFoto batches: reads the dates written or stamped on photo backs with local OCR, lets you
+  review the proposals, then updates EXIF timestamps and sorts each photo group into canonical
+  `YYYY_Month` folders.
+
 ## Screenshots
 
 <table>
