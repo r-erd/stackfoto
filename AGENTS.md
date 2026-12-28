@@ -131,17 +131,25 @@ Every completed page passes `process_page` before its thumbnail is emitted:
   dependency): analysis at ~75 dpi measures the blue-grey scanner background from 3–8 mm side
   bands, removes the long full-width white ADF tail (20 mm minimum, 8.5 mm dirt-gap tolerance),
   and builds RGB-distance masks at thresholds 40 then 20. A 3 mm morphological opening removes
-  hairs/strips/specks; the largest 8-connected component supplies the photo bounding box. Standard
-  print sizes (plus metric 10×13 cm, A5, squares and panoramas) gate the result. All four rotations of the small
-  analysis image support every raw ADF orientation. Only plausible boxes are applied: unlike
-  Feedshot, there is not yet a duplex back-side witness to repair an implausible sky-damaged box,
-  so uncertain cases keep the full photo. Already-tight images matching a common print size within
-  8 mm are skipped up front. Detection runs BEFORE auto-rotation (white tail position matters);
-  the crop is then applied and auto-rotation analyzes the cropped photo, avoiding the large white
-  ADF tail. Review rectangles for full-frame sources are transformed with the photo. Real-image
-  benchmark (copies only): all 33 full-window photos in the regression batch crop
-  completely; none of 34 already-cropped Epson photos across ten albums crop again; an earlier
-  failure case also remains untouched. During a batch, orientation-independent aspect
+  hairs/strips/specks; the largest 8-connected component supplies the photo bounding box. Print
+  sizes are matched physically (expanded inch list incl. wallets/7×10/11×14, metric list incl.
+  9×13, 10×13, 11×15, 13×18, A5, A4, A3; squares ≥50 mm; panoramas ratio ≥2.4 & long ≥230 mm)
+  or, for scaled/unlisted sizes, by common print aspect ratio (15 print ratios incl. 4:3, 3:2,
+  5:4, sqrt2, 16:9, 5×8/3×5/4×6.5 etc., ±2%, short side ≥55 mm). Ratio-only matches must not
+  span ≥95% of the scanner frame width/height and must pass a border witness on every non-frame
+  side: solid foreground just inside the proposed edge and background-like pixels just outside
+  (tail boundary skipped). All four rotations of the small analysis image support every raw ADF
+  orientation. Only plausible boxes are applied: unlike Feedshot, there is not yet a duplex
+  back-side witness to repair an implausible sky-damaged box, so uncertain cases keep the full
+  photo (or abstain into `no_crop` review). Already-tight images matching a common physical print
+  size within 8 mm are skipped up front (physical-only, never ratio-alone, so full-window scans
+  are not mistaken for already-cropped photos). Detection runs BEFORE auto-rotation (white tail
+  position matters); the crop is then applied and auto-rotation analyzes the cropped photo,
+  avoiding the large white ADF tail. Review rectangles for full-frame sources are transformed
+  with the photo. Real-image archive validation (read-only HEIC originals): 30 full-window 600 dpi
+  scans → 28 confident crops (all changed-vs-baseline boxes visually audited as tight/correct),
+  2 smooth-sky cases safely abstain to `no_crop` review instead of partial crops; 200 clean
+  already-cropped photos → 0 false re-crops. During a batch, orientation-independent aspect
   ratio more than 15% away from the median creates a persistent warning. Every enabled auto-crop
   that finds no confident rectangle also creates a `no_crop` warning instead of failing silently.
   Only warned pages retain lossless uncropped working copies under `.crop-review/` (both color

@@ -15,6 +15,12 @@ const PALE_FOREGROUND_DISTANCE: f32 = 20.0;
 const OPEN_KERNEL_MM: f64 = 3.0;
 const MIN_PHOTO_MM: f64 = 25.0;
 const FULL_WIDTH_SHARE: f64 = 0.95;
+const RATIO_TOLERANCE: f64 = 0.02;
+const RATIO_MIN_SHORT_MM: f64 = 55.0;
+const RATIO_MIN_LONG_MM: f64 = 70.0;
+const RATIO_BORDER_INSET_MM: f64 = 1.5;
+const RATIO_BORDER_MIN_DISTANCE: f32 = 22.0;
+const RATIO_BORDER_MAX_OUTSIDE_DISTANCE: f32 = 30.0;
 
 #[derive(Clone, Copy)]
 struct WorkBox {
@@ -262,11 +268,85 @@ fn attempt(scan: &Scan, threshold: f32) -> Option<Hit> {
     if rect.2 < minimum || rect.3 < minimum {
         return None;
     }
-    let plausible = is_common_print_size(px_to_mm(rect.2, scan.dpi), px_to_mm(rect.3, scan.dpi));
-    if !plausible && rect.2 as f64 >= FULL_WIDTH_SHARE * scan.frame_width as f64 {
+    let (width_mm, height_mm) = (px_to_mm(rect.2, scan.dpi), px_to_mm(rect.3, scan.dpi));
+    let physical = is_common_print_size_with_tolerance(width_mm, height_mm, 5.0);
+    let ratio_only = !physical && is_standard_photo_ratio(width_mm, height_mm);
+    let plausible = physical || ratio_only;
+    let spans_frame_width = rect.2 as f64 >= FULL_WIDTH_SHARE * scan.frame_width as f64;
+    if !plausible && spans_frame_width {
         return None;
     }
+    if ratio_only {
+        let spans_frame_height = rect.3 as f64 >= FULL_WIDTH_SHARE * scan.frame_height as f64;
+        if spans_frame_width
+            || spans_frame_height
+            || !has_border_witness(scan, work)
+        {
+            return None;
+        }
+    }
     Some(Hit { rect, plausible })
+}
+
+fn has_border_witness(scan: &Scan, work: WorkBox) -> bool {
+    let width = scan.small.width();
+    let height = scan.small.height();
+    let inset = mm_to_px(RATIO_BORDER_INSET_MM, scan.work_dpi()).max(1);
+    let margin_x = (work.w / 10).max(1);
+    let margin_y = (work.h / 10).max(1);
+    let solid = |mut inside: Vec<f32>, mut outside: Vec<f32>| -> bool {
+        if inside.is_empty() || outside.is_empty() {
+            return false;
+        }
+        inside.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        outside.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        inside[inside.len() / 2] > RATIO_BORDER_MIN_DISTANCE
+            && outside[outside.len() / 2] <= RATIO_BORDER_MAX_OUTSIDE_DISTANCE
+    };
+    let x_start = (work.x + margin_x).min(work.x + work.w - 1);
+    let x_end = (work.x + work.w - margin_x).max(x_start + 1).min(work.x + work.w);
+    let y_start = (work.y + margin_y).min(work.y + work.h - 1);
+    let y_end = (work.y + work.h - margin_y).max(y_start + 1).min(work.y + work.h);
+    let distance = |x: u32, y: u32| scan.distance[y as usize * width as usize + x as usize];
+
+    if work.y > 0 {
+        let inside_y = (work.y + inset).min(work.y + work.h - 1);
+        let outside_y = work.y.saturating_sub(inset);
+        let inside = (x_start..x_end).map(|x| distance(x, inside_y)).collect();
+        let outside = (x_start..x_end).map(|x| distance(x, outside_y)).collect();
+        if !solid(inside, outside) {
+            return false;
+        }
+    }
+    let touches_tail = scan.tail_start < height && work.y + work.h >= scan.tail_start;
+    if work.y + work.h < height && !touches_tail {
+        let inside_y = (work.y + work.h - 1).saturating_sub(inset);
+        let outside_y = (work.y + work.h - 1 + inset).min(height - 1);
+        let inside = (x_start..x_end).map(|x| distance(x, inside_y)).collect();
+        let outside = (x_start..x_end).map(|x| distance(x, outside_y)).collect();
+        if !solid(inside, outside) {
+            return false;
+        }
+    }
+    if work.x > 0 {
+        let inside_x = (work.x + inset).min(work.x + work.w - 1);
+        let outside_x = work.x.saturating_sub(inset);
+        let inside = (y_start..y_end).map(|y| distance(inside_x, y)).collect();
+        let outside = (y_start..y_end).map(|y| distance(outside_x, y)).collect();
+        if !solid(inside, outside) {
+            return false;
+        }
+    }
+    if work.x + work.w < width {
+        let inside_x = (work.x + work.w - 1).saturating_sub(inset);
+        let outside_x = (work.x + work.w - 1 + inset).min(width - 1);
+        let inside = (y_start..y_end).map(|y| distance(inside_x, y)).collect();
+        let outside = (y_start..y_end).map(|y| distance(outside_x, y)).collect();
+        if !solid(inside, outside) {
+            return false;
+        }
+    }
+    true
 }
 
 fn open_mask(mask: Vec<u8>, width: u32, height: u32, kernel: u32) -> Vec<u8> {
@@ -430,39 +510,87 @@ fn unrotate_work(
     }
 }
 
-fn is_common_print_size(width_mm: f64, height_mm: f64) -> bool {
-    is_common_print_size_with_tolerance(width_mm, height_mm, 5.0)
-}
-
 fn is_common_print_size_with_tolerance(width_mm: f64, height_mm: f64, tolerance_mm: f64) -> bool {
     let short = width_mm.min(height_mm);
     let long = width_mm.max(height_mm);
     if long - short <= 5.0 {
-        return short >= 70.0;
+        return short >= 50.0;
     }
     if long / short >= 2.4 && long >= 230.0 {
         return true;
     }
-    const PRINT_SIZES_INCH: [(f64, f64); 10] = [
+    const PRINT_SIZES_INCH: [(f64, f64); 15] = [
+        (2.0, 3.0),
+        (2.5, 3.5),
         (3.0, 5.0),
         (3.5, 5.0),
+        (3.5, 5.5),
         (4.0, 5.0),
         (4.0, 6.0),
         (4.0, 6.5),
         (5.0, 7.0),
         (5.0, 8.0),
         (6.0, 8.0),
+        (7.0, 10.0),
         (8.0, 10.0),
         (8.0, 12.0),
+        (11.0, 14.0),
+    ];
+    const PRINT_SIZES_MM: [(f64, f64); 10] = [
+        (35.0, 45.0),
+        (90.0, 130.0),
+        (100.0, 130.0),
+        (100.0, 150.0),
+        (102.0, 137.0),
+        (110.0, 150.0),
+        (130.0, 180.0),
+        (148.0, 210.0),
+        (210.0, 297.0),
+        (297.0, 420.0),
     ];
     PRINT_SIZES_INCH
         .iter()
+        .map(|(s, l)| (s * 25.4, l * 25.4))
+        .chain(PRINT_SIZES_MM)
         .any(|(nominal_short, nominal_long)| {
-            (short - nominal_short * 25.4).abs() <= tolerance_mm
-                && (long - nominal_long * 25.4).abs() <= tolerance_mm
+            (short - nominal_short).abs() <= tolerance_mm
+                && (long - nominal_long).abs() <= tolerance_mm
         })
-        || ((short - 102.0).abs() <= tolerance_mm && (long - 137.0).abs() <= tolerance_mm)
-        || ((short - 148.0).abs() <= tolerance_mm && (long - 210.0).abs() <= tolerance_mm)
+}
+
+fn is_plausible_photo_size(width_mm: f64, height_mm: f64) -> bool {
+    is_common_print_size_with_tolerance(width_mm, height_mm, 5.0)
+        || is_standard_photo_ratio(width_mm, height_mm)
+}
+
+fn is_standard_photo_ratio(width_mm: f64, height_mm: f64) -> bool {
+    let short = width_mm.min(height_mm);
+    let long = width_mm.max(height_mm);
+    if short < RATIO_MIN_SHORT_MM || long < RATIO_MIN_LONG_MM {
+        return false;
+    }
+    // Ratios of common print formats, so scaled or unlisted physical sizes still match.
+    const STANDARD_RATIOS: [f64; 15] = [
+        5.0 / 4.0,   // 4x5, 8x10, 11x14
+        9.0 / 7.0,   // 3.5x4.5 cm
+        13.0 / 10.0, // 10x13 cm
+        4.0 / 3.0,   // 6x8, 4:3 digital
+        15.0 / 11.0, // 11x15 cm
+        7.0 / 5.0,   // 5x7, 2.5x3.5
+        std::f64::consts::SQRT_2, // A series, 102x137
+        10.0 / 7.0,  // 7x10, 3.5x5
+        13.0 / 9.0,  // 9x13 cm
+        3.0 / 2.0,   // 4x6, 6x9, 8x12
+        11.0 / 7.0,  // 3.5x5.5
+        8.0 / 5.0,   // 5x8
+        13.0 / 8.0,  // 4x6.5
+        5.0 / 3.0,   // 3x5
+        16.0 / 9.0,  // widescreen
+    ];
+    let ratio = long / short;
+    STANDARD_RATIOS
+        .iter()
+        .any(|target| (ratio - target).abs() <= target * RATIO_TOLERANCE)
 }
 
 #[cfg(test)]
@@ -470,14 +598,116 @@ mod tests {
     use super::*;
 
     #[test]
-    fn common_print_sizes_match_feedshot_rules() {
-        assert!(is_common_print_size(101.6, 152.4));
-        assert!(is_common_print_size(102.0, 137.0));
-        assert!(is_common_print_size(210.0, 148.0));
-        assert!(is_common_print_size(100.0, 102.0));
-        assert!(is_common_print_size(90.0, 250.0));
-        assert!(!is_common_print_size(30.0, 30.0));
-        assert!(!is_common_print_size(110.0, 145.0));
+    fn common_print_sizes_and_scaled_ratios_are_plausible() {
+        for (w, h) in [
+            (101.6, 152.4), // 4x6
+            (102.0, 137.0),
+            (210.0, 148.0),
+            (100.0, 102.0),
+            (90.0, 250.0), // panorama
+            (50.8, 76.2),  // 2x3 wallet
+            (63.5, 88.9),  // 2.5x3.5 wallet
+            (88.9, 139.7), // 3.5x5.5
+            (110.0, 150.0), // 11x15 cm
+            (177.8, 254.0), // 7x10 in
+            (210.0, 297.0), // A4
+            (297.0, 420.0), // A3
+            (60.0, 60.0),   // 60 mm square
+            (100.0, 177.8), // 16:9 widescreen
+            (12.0 * 25.4, 18.0 * 25.4), // 12x18 in, 3:2 at 2x scale
+            (6.0 * 25.4, 9.0 * 25.4), // scaled 3:2
+            (90.0, 130.0), // 9x13 cm ratio
+            (110.0, 150.0), // 11x15 cm ratio
+            (75.0, 120.0), // 5x8 ratio
+            (80.0, 100.0), // scaled 4x5 ratio
+        ] {
+            assert!(is_plausible_photo_size(w, h), "expected {w}x{h} mm to be plausible");
+        }
+        assert!(!is_plausible_photo_size(30.0, 30.0)); // tiny square below 50 mm floor
+        assert!(!is_plausible_photo_size(110.0, 190.0)); // ratio 1.73 matches no standard photo ratio
+        assert!(!is_plausible_photo_size(35.0, 55.0)); // below ratio-rule minimum size
+    }
+
+    #[test]
+    fn already_tight_skip_uses_physical_sizes_not_ratio_alone() {
+        assert!(is_common_print_size_with_tolerance(210.0, 297.0, 8.0));
+        assert!(is_common_print_size_with_tolerance(101.6, 152.4, 8.0));
+        assert!(is_plausible_photo_size(130.0, 195.0));
+        assert!(!is_common_print_size_with_tolerance(130.0, 195.0, 8.0));
+        assert!(!is_common_print_size_with_tolerance(215.9, 160.0, 8.0));
+    }
+
+    #[test]
+    fn detector_crops_newly_supported_photo_formats() {
+        for (name, w_mm, h_mm) in [
+            ("2x3 wallet", 50.8, 76.2),
+            ("11x15 cm", 110.0, 150.0),
+            ("16:9 10x18 cm", 100.0, 180.0),
+            ("scaled 6x9 cm", 60.0, 90.0),
+            ("60 mm square", 60.0, 60.0),
+            ("A4 portrait", 210.0, 297.0),
+            ("A4 landscape", 297.0, 210.0),
+        ] {
+            let dpi = 75u32;
+            let width = mm_to_px(360.0, dpi as f64);
+            let height = mm_to_px(460.0, dpi as f64);
+            let x0 = (width - mm_to_px(w_mm, dpi as f64)) / 2;
+            let y0 = (height - mm_to_px(h_mm, dpi as f64)) / 2;
+            let pw = mm_to_px(w_mm, dpi as f64);
+            let ph = mm_to_px(h_mm, dpi as f64);
+            let mut buf = RgbImage::from_pixel(width, height, image::Rgb([202, 210, 219]));
+            for y in y0..(y0 + ph).min(height) {
+                for x in x0..(x0 + pw).min(width) {
+                    let v = 40 + ((x * 3 + y * 5) % 160) as u8;
+                    buf.put_pixel(x, y, image::Rgb([v, v / 2, 255 - v]));
+                }
+            }
+            let img = DynamicImage::ImageRgb8(buf);
+            let rect = find_crop_at_dpi(&img, dpi).unwrap_or_else(|| panic!("{name} was not cropped"));
+            let (x, y, w, h) = rect;
+            assert!((x as i64 - x0 as i64).abs() <= 12, "{name} x={x} expected {x0}");
+            assert!((y as i64 - y0 as i64).abs() <= 12, "{name} y={y} expected {y0}");
+            assert!((w as i64 - pw as i64).abs() <= 16, "{name} w={w} expected {pw}");
+            assert!((h as i64 - ph as i64).abs() <= 16, "{name} h={h} expected {ph}");
+        }
+    }
+
+    #[test]
+    #[ignore] // FFL_CROP_BENCH_LIST lines of "path\t<dpi>", FFL_CROP_BENCH_MODE expect-crop|expect-nocrop
+    fn archive_crop_benchmark() {
+        let list = std::env::var("FFL_CROP_BENCH_LIST").expect("set FFL_CROP_BENCH_LIST");
+        let expect_crop = std::env::var("FFL_CROP_BENCH_MODE").as_deref() == Ok("expect-crop");
+        let mut total = 0usize;
+        let mut mismatches = Vec::new();
+        let mut report = Vec::new();
+        for line in std::fs::read_to_string(&list).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let (path, dpi) = line.split_once('\t').expect("path<TAB>dpi line");
+            let dpi: u32 = dpi.parse().unwrap();
+            let img = crate::codec::open(std::path::Path::new(path)).unwrap();
+            total += 1;
+            match find_crop_at_dpi(&img, dpi) {
+                Some((x, y, w, h)) => {
+                    report.push(format!("{path}\t{x},{y},{w},{h}"));
+                    if !expect_crop {
+                        mismatches.push(format!("{path} @ {dpi} dpi -> {x},{y} {w}x{h} ({}x{})", img.width(), img.height()));
+                    }
+                }
+                None => {
+                    report.push(format!("{path}\tnone"));
+                    if expect_crop {
+                        mismatches.push(format!("{path} @ {dpi} dpi -> None"));
+                    }
+                }
+            }
+        }
+        if let Ok(out) = std::env::var("FFL_CROP_BENCH_OUT") {
+            std::fs::write(out, report.join("\n") + "\n").unwrap();
+        }
+        println!("checked {total} cases, mismatches={}", mismatches.len());
+        for m in &mismatches {
+            println!("mismatch: {m}");
+        }
+        assert!(mismatches.is_empty(), "{} mismatches out of {total}", mismatches.len());
     }
 
     #[test]
