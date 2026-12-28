@@ -12,7 +12,7 @@ This is an engineering assessment, not legal advice.
 | Trademark / naming | **Was: problem** | Renamed to StackFoto; non-affiliation disclaimer in README; old name only as "formerly" subtitle (nominative) |
 | Code provenance | **Was: problem** | crop.rs port of Feedshot's GPL-3.0 detector → project is GPL-3.0-or-later; Feedshot credited in README |
 | License | **Was: missing** | LICENSE added (GPL-3.0 text); SPDX-style notice in README |
-| Third-party dependencies | OK | All permissive (MIT/Apache-2.0/BSD/Zlib), compatible with GPL-3.0 |
+| Third-party dependencies | OK | All permissive (MIT/Apache-2.0/BSD/Zlib), compatible with GPL-3.0; Stage 3 adds `ort` (MIT OR Apache-2.0), ONNX Runtime (MIT, statically linked), and `tinylens/image-orientation-small` int8 model (Apache-2.0, license + attribution in `src-tauri/models/`). ORT telemetry explicitly disabled. |
 | Data protection (GDPR) | OK | App is fully local; no network, telemetry, or accounts — verified in code |
 | Repo hygiene / PII | **Resolved** | New repo with single clean commit (noreply email); todo.md gitignored; AGENTS.md scrubbed; history free of scans/secrets |
 
@@ -102,9 +102,16 @@ This is an engineering assessment, not legal advice.
   | rusb, objc2, objc2-foundation | MIT |
   | objc2-vision | Zlib OR Apache-2.0 OR MIT |
   | kamadak-exif | BSD-2-Clause |
+  | ort, ort-sys (Stage 3) | MIT OR Apache-2.0 |
+  | ONNX Runtime 1.31 (downloaded/static-linked by ort-sys) | MIT |
+  | `tinylens/image-orientation-small` int8 ONNX (Stage 3) | Apache-2.0 |
 
   GPL-3.0 is compatible with all of these; notices must be retained (a `THIRD-PARTY-LICENSES`
-  file or `cargo about` output covers it).
+  file or `cargo about` output covers it). Apache-2.0 (including the bundled Stage 3 model) is
+  compatible with GPL-3.0-or-later; the model's license text and attribution/revision are kept
+  beside it in `src-tauri/models/`. The model is compiled into the app, inference runs locally,
+  and ORT telemetry is explicitly disabled (the ONNX Runtime static library is fetched at Cargo
+  build time, not at app runtime).
 - **External tools are separate processes, not linked** — no copyleft contamination:
   `scanimage` (SANE, GPL-2.0), `exiftool` (GPL/Artistic), `sips` (Apple system tool). The app
   shells out to them; users install them via Homebrew. README documents this.

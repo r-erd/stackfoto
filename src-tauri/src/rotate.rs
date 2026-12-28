@@ -166,7 +166,7 @@ mod classifier {
     fn model() -> Option<&'static Mutex<Model>> {
         MODEL
             .get_or_init(|| {
-                let env = ort::init().build().ok()?;
+                let env = ort::init().with_telemetry(false).build().ok()?;
                 let session = Session::builder(&env)
                     .ok()?
                     .with_intra_threads(1)
