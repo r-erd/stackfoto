@@ -74,6 +74,10 @@ the scanner for — in open code, running entirely on your Mac.
 - USB scanner preflight/recovery plus explicit Read/Apply controls for the live sleep and AC
   power-off timers, with capability validation and readback verification
 - Photo and **scan-run folder views**; open any run to browse its pages with cached thumbnails
+- **Automatic uprightness** — photos are straightened without manual work: a fixed feed
+  convention, macOS Vision face-roll voting and a luminance check decide most pages; a bundled
+  int8 ONNX classifier handles the rest, but only when both earlier stages abstain and
+  confidence is ≥ 90 % (audited upright on a 300-scan archive sample)
 - Responsive in-app preview with Original/Enhanced switching when both copies exist, arrow-key
   navigation, reveal in Finder, and asynchronous left/right rotation with visible progress.
   Manual rotation keeps original and enhanced copies aligned
@@ -95,9 +99,11 @@ npm install
 npx tauri build
 ```
 
-Produces `StackFoto.app` and a `.dmg` under `src-tauri/target/release/bundle/`. The builds are
-currently unsigned, so macOS will ask for confirmation on first open (right-click → Open, or
-`xattr -dr com.apple.quarantine <app>`).
+Produces `StackFoto.app` and a `.dmg` under `src-tauri/target/release/bundle/`. The first build
+needs network access (it downloads and statically links ONNX Runtime for the rotation
+classifier) and a C compiler for the bundled USB shim — both standard with the Xcode Command
+Line Tools. The builds are currently unsigned, so macOS will ask for confirmation on first open
+(right-click → Open, or `xattr -dr com.apple.quarantine <app>`).
 
 ## Develop
 
@@ -116,6 +122,13 @@ JPEG and PNG are encoded directly in Rust. HEIC uses macOS ImageIO through `sips
 preserving Epson-compatible XMP metadata; previews and manual edits decode HEIC through the same
 codec layer.
 
+A small C shim (`src-tauri/src/usb_gap.c`, compiled by `build.rs`, bundled with the app) works
+around an FF-680W firmware quirk — the scanner NAKs bulk-OUT data sent immediately after a
+bulk-IN reply — by inserting a 2 ms gap into libusb bulk transfers for this device (override
+with `FF680W_USB_GAP_US`); it is injected into `scanimage` via `DYLD_INSERT_LIBRARIES`. Device
+discovery reads USB descriptors directly (`rusb`) instead of `scanimage -L`, which fails
+against a sleeping scanner.
+
 ### What the processing options actually do
 
 Every finished page goes through a small pipeline (`src-tauri/src/process.rs`) before its
@@ -127,6 +140,11 @@ thumbnail appears:
   aspect-ratio plausibility, and tried in all four feed rotations. Already-tight photos stay
   untouched; uncertain cases become review warnings instead of a guess. Details below.
 - **De-skew** — a hardware feature of the FF-680W (`--adf-skew`), done inside the scanner.
+- **Auto-rotation** — pixels are rotated once so EXIF `Orientation` stays 1: Stage 0 maps the
+  fixed feed convention, Stage 1 votes with macOS Vision face landmarks, Stage 2 compares
+  top-vs-bottom luminance, and Stage 3 (bundled int8 ONNX 4-way classifier via `ort`,
+  telemetry disabled) runs only when Stages 1–2 abstain and the top probability is ≥ 0.90.
+  Model and Apache-2.0 attribution live in `src-tauri/models/`.
 - **Auto-enhance** — an anchored gamma curve lifts midtones while keeping black and white
   fixed. One shared factor is applied to all three color channels of each pixel, preserving
   hues. Flat/no-op images do not get a duplicate `_a` or a false enhancement XMP flag.
@@ -177,7 +195,9 @@ model. All geometry is in millimetres, computed on a downscaled analysis copy of
    result counts as "no crop".
 
 Uncertain cases never fail silently: they surface as review warnings, and the lossless uncropped
-copy is kept in `.crop-review/` until you decide. Detection runs before auto-rotation, and
+copy is kept in `.crop-review/` until you decide. Pages whose aspect ratio deviates from the
+batch median are offered a suggested crop trimmed to the batch's common ratio — pre-selected
+and ratio-locked while you resize in the review dialog. Detection runs before auto-rotation, and
 rotation then analyses the cropped photo — so the white tail can never confuse face detection.
 Verified on a 33-photo regression batch: every full-window scan crops completely, and none of
 the 34 already-tight Epson photos across ten albums crops again.
@@ -228,6 +248,9 @@ USB scans start with a bounded FS-X/FIN communication check. Recovery filler is 
 persistent marker shows that our own previous USB session was interrupted; scanner silence alone
 never triggers it. Abnormal I/O endings record that marker, and a healthy check clears it.
 
+While idle, status polling wakes a sleeping FF-680W over USB with a short HELLO handshake
+(never recovery filler), so a napping scanner reconnects by itself.
+
 **Scanner power & recovery** in Settings has explicit **Read settings**, **Apply changes**, and
 **Confirm power cycle & reconnect** actions. Opening the panel or selecting timer values does not
 write. Apply rereads live capabilities/current values, sends only changed timers once, requires
@@ -255,4 +278,8 @@ its power button.
 
 Copyright © 2026 Robin Erd. Licensed under the **GNU General Public License, version 3 or later**
 ([GPL-3.0-or-later](LICENSE)). Third-party dependencies are permissively licensed
-(MIT/Apache-2.0/BSD/Zlib); see `src-tauri/Cargo.toml` and `package.json`.
+(MIT/Apache-2.0/BSD/Zlib), including `ort`/ONNX Runtime (MIT OR Apache-2.0 / MIT) and the
+bundled `tinylens/image-orientation-small` int8 rotation model (Apache-2.0 — license text,
+source revision and SHA-256 in [`src-tauri/models/`](src-tauri/models/)). A consolidated
+`THIRD-PARTY-LICENSES.md` ships inside the app bundle and can be regenerated with
+`scripts/generate-third-party-licenses.py`.
