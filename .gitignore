@@ -18,6 +18,7 @@ dist-ssr
 
 # Local working notes (not for the public repo)
 /todo.md
+/task.md
 
 # Editor directories and files
 .vscode/*
