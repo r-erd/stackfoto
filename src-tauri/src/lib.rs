@@ -432,6 +432,7 @@ fn image_variants(path: String) -> Result<ImageVariants, String> {
 struct CropReviewResponse {
     warning: process::CropWarning,
     crop: process::CropRect,
+    suggested_crop: Option<process::CropRect>,
     source_width: u32,
     source_height: u32,
     image: String,
@@ -449,9 +450,13 @@ fn crop_review_blocking(path: String) -> Result<CropReviewResponse, String> {
     let review = process::load_crop_review(&p)?;
     let source = process::review_source_path(&p);
     let img = image::open(source).map_err(|e| e.to_string())?;
+    let suggested_crop = (review.warning.reason == process::CropWarningReason::AspectRatio)
+        .then(|| process::suggested_ratio_crop(review.crop, review.warning.expected_ratio))
+        .flatten();
     Ok(CropReviewResponse {
         warning: review.warning,
         crop: review.crop,
+        suggested_crop,
         source_width: review.source_width,
         source_height: review.source_height,
         image: jpeg_data_url(&img.thumbnail(1400, 1400))?,
@@ -1257,6 +1262,21 @@ mod tests {
             assert!(run.cover.is_some());
             println!("{}: {} photos", run.name, run.photos);
         }
+    }
+
+    #[test]
+    fn suggested_crop_matches_batch_ratio_within_frame() {
+        use process::{suggested_ratio_crop, CropRect};
+        let crop = CropRect { x: 100, y: 50, width: 1000, height: 800 };
+        let suggested = suggested_ratio_crop(crop, 1.5).unwrap();
+        assert_eq!(suggested, CropRect { x: 100, y: 116, width: 1000, height: 667 });
+        assert!((suggested.width as f64 / suggested.height as f64 - 1.5).abs() < 0.01);
+        assert!(suggested.x >= crop.x && suggested.y >= crop.y);
+        assert!(suggested.x + suggested.width <= crop.x + crop.width);
+        assert!(suggested.y + suggested.height <= crop.y + crop.height);
+        let portrait = suggested_ratio_crop(CropRect { x: 0, y: 0, width: 600, height: 1000 }, 1.5).unwrap();
+        assert_eq!(portrait, CropRect { x: 0, y: 50, width: 600, height: 900 });
+        assert!(suggested_ratio_crop(crop, 0.0).is_none());
     }
 
     #[test]

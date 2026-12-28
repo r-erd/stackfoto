@@ -48,6 +48,43 @@ pub struct CropRect {
     pub height: u32,
 }
 
+/// Largest crop inside `crop` matching the batch's common aspect ratio, keeping
+/// the current frame's orientation and staying centered on its existing box.
+pub fn suggested_ratio_crop(crop: CropRect, expected_ratio: f64) -> Option<CropRect> {
+    if !expected_ratio.is_finite()
+        || expected_ratio <= 0.0
+        || crop.width < 20
+        || crop.height < 20
+    {
+        return None;
+    }
+    let expected = expected_ratio.max(1.0);
+    let target_ratio = if crop.width >= crop.height {
+        expected
+    } else {
+        1.0 / expected
+    };
+    let current_ratio = crop.width as f64 / crop.height as f64;
+    let (width, height) = if current_ratio > target_ratio {
+        let width = (crop.height as f64 * target_ratio).round() as u32;
+        (width.min(crop.width), crop.height)
+    } else if current_ratio < target_ratio {
+        let height = (crop.width as f64 / target_ratio).round() as u32;
+        (crop.width, height.min(crop.height))
+    } else {
+        (crop.width, crop.height)
+    };
+    if width < 20 || height < 20 {
+        return None;
+    }
+    Some(CropRect {
+        x: crop.x + (crop.width - width) / 2,
+        y: crop.y + (crop.height - height) / 2,
+        width,
+        height,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CropWarningReason {

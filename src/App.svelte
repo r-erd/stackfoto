@@ -51,6 +51,7 @@
   let cropReview = $state(null);
   let cropDraft = $state(null);
   let cropMode = $state('auto');
+  let cropSuggestion = $state(null);
   let cropBusy = $state(false);
   let cropStage = $state(null);
   let cropDrag = null;
@@ -458,6 +459,7 @@
     previewVariants = { original: null, enhanced: null };
     cropReview = null;
     cropDraft = null;
+    cropSuggestion = null;
     cropDrag = null;
     cropMode = 'auto';
     try {
@@ -475,8 +477,9 @@
         const review = await invoke('crop_review', { path: pages[i].path });
         if (request !== previewRequest) return;
         cropReview = review;
+        cropSuggestion = review.suggested_crop || null;
         cropMode = review.warning.reason === 'no_crop' ? 'custom' : 'auto';
-        cropDraft = { ...review.crop };
+        cropDraft = { ...(review.suggested_crop || review.crop) };
       }
     } catch (err) {
       if (request !== previewRequest) return;
@@ -505,6 +508,7 @@
     previewUrl = '';
     cropReview = null;
     cropDraft = null;
+    cropSuggestion = null;
     cropDrag = null;
   }
 
@@ -535,9 +539,11 @@
     if (!cropReview || cropBusy) return;
     cropMode = mode;
     if (mode === 'auto') {
-      cropDraft = { ...cropReview.crop };
+      cropDraft = { ...(cropSuggestion || cropReview.crop) };
     } else if (mode === 'full') {
       cropDraft = { x: 0, y: 0, width: cropReview.source_width, height: cropReview.source_height };
+    } else if (mode === 'custom') {
+      cropDraft = cropSuggestion ? { ...cropSuggestion } : { ...cropDraft };
     }
   }
 
@@ -587,6 +593,24 @@
       if (handle.includes('n')) top = clamp(initial.y + dy, 0, bottom - 20);
       if (handle.includes('s')) bottom = clamp(initial.y + initial.height + dy, top + 20, cropReview.source_height);
     }
+    const expected = cropReview?.suggested_crop
+      ? cropReview.suggested_crop.width / cropReview.suggested_crop.height
+      : null;
+    if (expected && handle !== 'move') {
+      const w = right - left;
+      const h = bottom - top;
+      const anchorsRight = handle.includes('w');
+      const anchorsBottom = handle.includes('n');
+      if (w / h > expected) {
+        const newWidth = Math.round(h * expected);
+        if (anchorsRight) left = right - newWidth;
+        else right = left + newWidth;
+      } else {
+        const newHeight = Math.round(w / expected);
+        if (anchorsBottom) top = bottom - newHeight;
+        else bottom = top + newHeight;
+      }
+    }
     left = Math.round(left);
     top = Math.round(top);
     right = Math.round(right);
@@ -624,6 +648,7 @@
       }
       cropReview = null;
       cropDraft = null;
+      cropSuggestion = null;
       cropDrag = null;
       setStatus(changed ? 'Crop applied to all saved versions.' : 'Crop review resolved without changes.', false);
     } catch (err) {
@@ -1093,12 +1118,16 @@
             {#if cropReview.warning.reason === 'no_crop'}
               <span>No photo edges were detected. Drag the custom frame to crop manually, or keep the full scan.</span>
             {:else}
-              <span>Aspect ratio {cropReview.warning.actual_ratio.toFixed(2)}:1; this batch is usually {cropReview.warning.expected_ratio.toFixed(2)}:1.</span>
+              {#if cropSuggestion}
+                <span>Aspect ratio {cropReview.warning.actual_ratio.toFixed(2)}:1; this batch is usually {cropReview.warning.expected_ratio.toFixed(2)}:1. The suggested crop trims the current frame to match the batch.</span>
+              {:else}
+                <span>Aspect ratio {cropReview.warning.actual_ratio.toFixed(2)}:1; this batch is usually {cropReview.warning.expected_ratio.toFixed(2)}:1.</span>
+              {/if}
             {/if}
           </div>
           <div class="seg crop-options" aria-label="Crop options">
             {#if cropReview.warning.reason !== 'no_crop'}
-              <button class={cropMode === 'auto' ? 'seg-item on' : 'seg-item'} disabled={cropBusy} onclick={() => selectCropMode('auto')}>Automatic</button>
+              <button class={cropMode === 'auto' ? 'seg-item on' : 'seg-item'} disabled={cropBusy} onclick={() => selectCropMode('auto')}>{cropSuggestion ? 'Suggested' : 'Automatic'}</button>
             {/if}
             <button class={cropMode === 'full' ? 'seg-item on' : 'seg-item'} disabled={cropBusy} onclick={() => selectCropMode('full')}>Full scan</button>
             <button class={cropMode === 'custom' ? 'seg-item on' : 'seg-item'} disabled={cropBusy} onclick={() => selectCropMode('custom')}>Custom</button>
