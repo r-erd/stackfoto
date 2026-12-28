@@ -153,10 +153,12 @@ Every completed page passes `process_page` before its thumbnail is emitted:
   ratio more than 15% away from the median creates a persistent warning. Every enabled auto-crop
   that finds no confident rectangle also creates a `no_crop` warning instead of failing silently.
   Only warned pages retain lossless uncropped working copies under `.crop-review/` (both color
-  variants when present). The preview offers Automatic, Full scan and a draggable Custom rectangle;
-  missed crops open directly in Custom mode and omit the unavailable Automatic choice. Applying a
-  crop updates every saved variant and its previews, while Keep current / Keep full scan resolves
-  the warning without re-encoding.
+  variants when present). The preview offers Suggested/Automatic, Full scan and a draggable Custom
+  rectangle; for an aspect-ratio warning the suggested crop is the largest centered box inside the
+  current frame matching the batch's median ratio (same orientation), and Custom resizes with that
+  ratio locked. Missed crops open directly in Custom mode and omit the unavailable Automatic
+  choice. Applying a crop updates every saved variant and its previews, while Keep current / Keep
+  full scan resolves the warning without re-encoding.
   Pending reviews must be resolved before rotation. Hardware `--adf-crp` does NOT work on this
   scanner (verified: full-page output) — do not re-enable it.
 - **Back modes:** `back_mode="auto"` (default) uses `is_blank` (`mean>230 && dark_frac<0.02
@@ -178,7 +180,15 @@ Every completed page passes `process_page` before its thumbnail is emitted:
       `conf >= 0.5`. Winner needs `>= 0.15` and `> 1.5x` runner-up, else fall through.
     - *Stage 2 luminance fallback:* top-third minus bottom-third mean luma (`lum_up`), picking
       best of `{0, 180}` vs best of `{90, 270}` with a small landscape prior (`+0.05`) and a
-      clear margin (`0.15`); otherwise abstains (`0°`, leaves orientation as scanned).
+      clear margin (`0.15`); otherwise falls through.
+    - *Stage 3 ONNX classifier:* only runs when Stages 1–2 abstain (a confident upright `0°`
+      decision does not fall through). Bundled int8 `tinylens/image-orientation-small`
+      (Apache-2.0, `src-tauri/models/`, attribution in its README) via `ort`; input is the
+      letterboxed 224×224 RGB image in `[0,1]` (gray-128 pad, Catmull-Rom resize), normalized
+      internally by the model. Model probabilities are for CW-rotated classes `[0,90,180,270]`
+      and are remapped to CW corrections `[0,270,180,90]`; applies only when top confidence
+      ≥0.90 and >1.5× runner-up, otherwise abstains (`0°`). Session is lazily built once and
+      serialized behind a mutex; model failure degrades gracefully to `0°`.
   - Rotation analyzes the cropped photo when auto-crop found bounds (full page otherwise) and
     rotates pixels once before the optional `keep_original` plain encode, so all saved copies are
     upright on disk; EXIF `Orientation` is explicitly written
@@ -189,6 +199,10 @@ Every completed page passes `process_page` before its thumbnail is emitted:
     Epson's own auto-rotate tag was wrong and ours upright); the rest abstain at 0°.
     Re-run with `FFL_BENCH_LIST=/tmp/list.txt cargo test --release --lib bench_archive_sample -- --ignored --nocapture`
     where each line of list.txt is `<image_path>\t<expected_cw_deg>`.
+  - Stage 3 archive audit: 300 random HEIC scans; Stage 1+2 decided 107, abstained on 193;
+    Stage 3 at ≥0.90 added 74 rotations and all 74 were contact-sheet visually audited upright
+    (Epson EXIF tags in the archive are too noisy to use as ground truth). Re-run with
+    `FFL_STAGE3_BENCH_LIST=/tmp/stage3_bench.txt cargo test --release --lib bench_stage3_archive -- --ignored --nocapture`.
 - **Auto-enhance** (`enhance`): anchored gamma 0.86 tone curve lifts SANE's crushed midtones
   while keeping 0/255 fixed. A shared per-pixel factor from mapped/original luma preserves
   channel ratios (no hue shift). Returns `None` on flat/no-op input; only a real pixel change
@@ -290,10 +304,9 @@ cd src-tauri && cargo check
 ## Known gaps / roadmap
 
 - **Auto-rotation** — implemented (Stage 0 fixed feed modes + Stage 1 Vision face-roll voting +
-  Stage 2 luminance fallback, rotating pixels once with EXIF `Orientation=1`; see Processing
-  pipeline). Stage 3 (small ONNX 4-way classifier via `ort`) was skipped deliberately: Stage 1+2
-  already showed ~95% visually spot-checked true precision on decided photos with zero model
-  files or `ort` dependency. Manual rotate remains in the preview modal.
+  Stage 2 luminance fallback + Stage 3 bundled int8 ONNX 4-way classifier via `ort`, rotating
+  pixels once with EXIF `Orientation=1`; see Processing pipeline). The model file and Apache-2.0
+  attribution live in `src-tauri/models/`. Manual rotate remains in the preview modal.
 - Advanced guarded color restoration and landmark-based red-eye correction are implemented,
   both optional/off by default. Tune them further on real faded prints and true red-eye samples.
 - USB read-only power settings, FIN cleanup, and scan preflight passed FF-680W hardware
